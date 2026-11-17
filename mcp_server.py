@@ -15,6 +15,9 @@ Usage:
 import json
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Iterator
 from urllib.parse import quote
 
 import httpx
@@ -57,6 +60,9 @@ mcp = FastMCP(
 )
 
 _client = None
+_request_client: ContextVar[httpx.Client | None] = ContextVar(
+    "daleads_request_client", default=None
+)
 
 _FULL_PROPERTY_COMPONENTS = (
     "das",
@@ -107,6 +113,10 @@ _FULL_PROPERTY_COMPONENTS = (
 
 
 def _get_client() -> httpx.Client:
+    request_client = _request_client.get()
+    if request_client is not None:
+        return request_client
+
     global _client
     if _client is None:
         headers = {"Authorization": f"Bearer {API_KEY}"} if API_KEY else {}
@@ -116,6 +126,16 @@ def _get_client() -> httpx.Client:
             timeout=30,
         )
     return _client
+
+
+@contextmanager
+def client_override(client: httpx.Client) -> Iterator[None]:
+    """Use ``client`` for synchronous API calls in the current request scope."""
+    token = _request_client.set(client)
+    try:
+        yield
+    finally:
+        _request_client.reset(token)
 
 
 def _shape_response(resp: httpx.Response) -> dict:

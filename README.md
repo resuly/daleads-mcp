@@ -44,7 +44,7 @@ Paid tools use a DA Leads API key. The property sample tools work without a key.
 }
 ```
 
-`DALEADS_API_KEY` is the only environment variable read by this package. Treat
+`DALEADS_API_KEY` is the only environment variable read by the stdio entry point. Treat
 it as a secret. It is sent only to the fixed official HTTPS API endpoint at
 `https://daleads.com.au/api`.
 
@@ -57,6 +57,20 @@ claude mcp add --scope project da-leads -- uvx daleads-mcp
 Keyless sample tools work immediately. For paid tools, launch Claude Code from
 an environment that already provides `DALEADS_API_KEY`; do not commit a real
 key to the project MCP configuration.
+
+## ChatGPT plugin preparation
+
+The candidate in `plugin/` packages three read-only DA tools for a remote
+Streamable HTTP service. The optional `daleads_plugin` package provides a
+cohosted OAuth authorization service and a bridge to the DA website's existing
+signed session and DA Data API entitlements. It is disabled by default and has
+not been deployed, submitted, or published.
+
+See [the handoff](docs/chatgpt-plugin/handoff.md) for the package, local tests,
+deployment inputs, and the steps the final publishing organization must complete.
+The publisher's OpenAI account is selected in the dashboard; it is not embedded
+in the source or candidate ZIP. This preparation does not change the existing
+stdio console entry point or grant access to other API products.
 
 ## Official Skills
 

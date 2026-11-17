@@ -32,3 +32,4 @@ daleads-mcp = "mcp_server:main"
 
 [tool.setuptools]
 py-modules = ["mcp_server"]
+packages = ["daleads_plugin"]

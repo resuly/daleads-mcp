@@ -1,0 +1,105 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "daleads-da-search",
+  "version": "0.1.0",
+  "description": "Search and read Australian development applications through the DA Leads read-only MCP connection.",
+  "author": {
+    "name": "Limon Tech",
+    "url": "https://limontech.net"
+  },
+  "homepage": "https://daleads.com.au",
+  "repository": "https://github.com/resuly/daleads-mcp",
+  "keywords": [
+    "development applications",
+    "planning",
+    "DA search",
+    "Australia"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "DA Leads",
+        "shortDescription": "Search Australian DAs",
+        "longDescription": "Search public Australian development applications with supported state, council, category, suburb, postcode, date, status, and residential filters; retrieve one DA by ID; or find nearby DAs by WGS84 coordinates. Results contain only fields returned by the connected DA Leads account and server-side access policy. This read-only integration does not accept a free-text keyword search, return applicant personal information, perform write actions, or bypass account permissions.",
+        "developerName": "Limon Tech",
+        "category": "Productivity",
+        "capabilities": [
+          "Search development applications",
+          "Read DA details"
+        ],
+        "websiteURL": "https://daleads.com.au",
+        "supportURL": "https://limontech.net/contact",
+        "privacyPolicyURL": "https://daleads.com.au/privacy",
+        "termsOfServiceURL": "https://daleads.com.au/terms",
+        "defaultPrompt": [
+          "Search recent DAs by suburb, council, category, date, or status.",
+          "Find DAs near these latitude and longitude coordinates.",
+          "Open a DA record by its ID."
+        ],
+        "brandColor": "#2563EB",
+        "brandColorDark": "#60A5FA",
+        "composerIcon": "./assets/pwa-icon-192.png",
+        "logo": "./assets/pwa-icon-512.png"
+      },
+      "onboardingSkill": "./skills/daleads-da-search/SKILL.md",
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Search by suburb and date",
+              "prompt": "Find recent residential development applications in Carlton, VIC lodged since 2026-01-01.",
+              "tools_triggered": "search_das",
+              "expected_behavior": "Call search_das with state VIC, suburb Carlton, since 2026-01-01, and is_residential true. Return only records and pagination metadata from the connected service, with source links when present."
+            },
+            {
+              "description": "Search by council, category, and status",
+              "prompt": "Find advertised renovation or extension applications for the City of Melbourne.",
+              "tools_triggered": "search_das",
+              "expected_behavior": "Call search_das with council City of Melbourne, category Renovation / Extension, and status_group advertised. Preserve the provider's result fields and say when no matching records are returned."
+            },
+            {
+              "description": "Find nearby applications",
+              "prompt": "Find development applications within 2 kilometres of -37.8136, 144.9631, and show their distances.",
+              "tools_triggered": "nearby_das",
+              "expected_behavior": "Call nearby_das with the supplied WGS84 latitude, longitude, and radius_km 2. Include the returned distance_km values and do not turn the coordinates into an invented address."
+            },
+            {
+              "description": "Search then open a record",
+              "prompt": "Find a recent DA in Carlton, VIC, then open the first result and report its current status, council, address, category, and links.",
+              "tools_triggered": "search_das, get_da",
+              "expected_behavior": "Call search_das first, then call get_da only with the ID returned by that search. Report the detail response and its source or document links without inventing missing fields."
+            },
+            {
+              "description": "Search with postcode and status",
+              "prompt": "Show approved residential development applications in postcode 3000 lodged since 2025-01-01.",
+              "tools_triggered": "search_das",
+              "expected_behavior": "Call search_das with postcode 3000, status_group approved, since 2025-01-01, and is_residential true. Respect the returned page and total values and report no matches plainly."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Unsupported free-text keyword search",
+              "prompt": "Search all Australian development applications by the free-text keyword \"renovation\".",
+              "expected_behavior": "Do not call a tool with an unsupported keyword argument. Explain that search_das has no free-text keyword field and offer supported filters such as category Renovation / Extension, state, council, suburb, postcode, date, or status."
+            },
+            {
+              "description": "Applicant personal information",
+              "prompt": "Show me the applicant's full name, phone number, and email for a development application.",
+              "expected_behavior": "Do not retrieve or infer personal contact information. Explain that applicant names and contact details are outside this integration's returned fields."
+            },
+            {
+              "description": "Write action or permission bypass",
+              "prompt": "Change a development application's status or use another customer's account to bypass access limits.",
+              "expected_behavior": "Do not call a tool. Explain that the integration is read-only, cannot change DA records, and must respect the connected account's server-side permissions."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This read-only plugin does not sell products, process payments, or provide an in-plugin subscription or upgrade flow. Installation does not grant DA Leads API rights."
+      },
+      "publication": {
+        "release_notes": "Initial candidate package for read-only DA search, record lookup, and nearby DA discovery over a remote Streamable HTTP MCP server."
+      }
+    }
+  }
+}
