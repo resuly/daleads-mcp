@@ -23,13 +23,57 @@
   "tools": {
     "property_intelligence": {
       "lifecycle": "ready",
+      "product_role": "generic_entitlement_intersection",
+      "does_not_grant_full_entitlement": true,
       "method": "GET",
       "path": "/api/v1/property",
       "query": ["address", "lat", "lng", "components"],
       "subject": "address_or_coordinate_pair",
+      "sample_tool": "property_sample"
+    },
+    "property_core": {
+      "lifecycle": "contract_preview",
+      "method": "GET",
+      "path": "/api/v1/property/core",
+      "query": ["address", "lat", "lng"],
+      "subject": "address_or_coordinate_pair",
+      "sample_tool": "property_core_sample"
+    },
+    "noise_screening": {
+      "lifecycle": "ready",
+      "method": "GET",
+      "path": "/api/v1/property",
+      "query": ["address", "lat", "lng", "components"],
+      "subject": "address_or_coordinate_pair",
+      "closed_components": ["scores.noise", "scores.aircraft_noise"],
       "sample_tool": "property_sample",
-      "product_role": "generic_entitlement_intersection",
-      "does_not_grant_full_entitlement": true
+      "sample_scope": "inspect_only_noise_fields_not_entitlement_proof"
+    },
+    "flood_screening": {
+      "lifecycle": "ready",
+      "method": "GET",
+      "path": "/api/v1/property",
+      "query": ["address", "lat", "lng", "components"],
+      "subject": "address_or_coordinate_pair",
+      "closed_components": ["scores.flood", "hazards.flood"],
+      "sample_tool": "property_flood_sample"
+    },
+    "bushfire_screening": {
+      "lifecycle": "contract_ready",
+      "product_version": "bushfire-screening-v1",
+      "method": "GET",
+      "path": "/api/v1/property",
+      "query": ["address", "lat", "lng", "components"],
+      "subject": "address_or_coordinate_pair",
+      "closed_components": ["scores.bushfire", "hazards.bushfire"],
+      "preliminary_bal": {
+        "included": true,
+        "fields": ["bal", "range", "confidence"],
+        "mandatory_disclaimer": true,
+        "certified_assessment": false,
+        "building_approval_use": false
+      },
+      "sample_tool": "property_bushfire_sample"
     },
     "full_property_intelligence": {
       "lifecycle": "contract_ready",
@@ -44,6 +88,7 @@
         "planning",
         "hazards.bushfire",
         "hazards.flood",
+        "hazards.flood_history",
         "hazards.coastal",
         "hazards.landslide",
         "hazards.fire_history",
@@ -100,50 +145,6 @@
       "sample_tool": "property_sample",
       "sample_scope": "generic_schema_preview_not_entitlement_proof",
       "sample_note": "The generic property sample may show fields outside public Full Self-Serve and is not entitlement evidence."
-    },
-    "property_core": {
-      "lifecycle": "contract_preview",
-      "method": "GET",
-      "path": "/api/v1/property/core",
-      "query": ["address", "lat", "lng"],
-      "subject": "address_or_coordinate_pair",
-      "sample_tool": "property_core_sample"
-    },
-    "noise_screening": {
-      "lifecycle": "ready",
-      "method": "GET",
-      "path": "/api/v1/property",
-      "query": ["address", "lat", "lng", "components"],
-      "subject": "address_or_coordinate_pair",
-      "closed_components": ["scores.noise", "scores.aircraft_noise"],
-      "sample_tool": "property_sample",
-      "sample_scope": "inspect_only_noise_fields_not_entitlement_proof"
-    },
-    "flood_screening": {
-      "lifecycle": "ready",
-      "method": "GET",
-      "path": "/api/v1/property",
-      "query": ["address", "lat", "lng", "components"],
-      "subject": "address_or_coordinate_pair",
-      "closed_components": ["scores.flood", "hazards.flood"],
-      "sample_tool": "property_flood_sample"
-    },
-    "bushfire_screening": {
-      "lifecycle": "contract_ready",
-      "product_version": "bushfire-screening-v1",
-      "method": "GET",
-      "path": "/api/v1/property",
-      "query": ["address", "lat", "lng", "components"],
-      "subject": "address_or_coordinate_pair",
-      "closed_components": ["scores.bushfire", "hazards.bushfire"],
-      "preliminary_bal": {
-        "included": true,
-        "fields": ["bal", "range", "confidence"],
-        "mandatory_disclaimer": true,
-        "certified_assessment": false,
-        "building_approval_use": false
-      },
-      "sample_tool": "property_bushfire_sample"
     },
     "walkability_screening": {
       "lifecycle": "pilot",

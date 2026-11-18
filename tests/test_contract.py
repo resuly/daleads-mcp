@@ -292,6 +292,7 @@ def test_full_self_serve_contract_is_closed_and_excludes_preview_products():
         "planning",
         "hazards.bushfire",
         "hazards.flood",
+        "hazards.flood_history",
         "hazards.coastal",
         "hazards.landslide",
         "hazards.fire_history",

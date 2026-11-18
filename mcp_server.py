@@ -64,6 +64,7 @@ _FULL_PROPERTY_COMPONENTS = (
     "planning",
     "hazards.bushfire",
     "hazards.flood",
+    "hazards.flood_history",
     "hazards.coastal",
     "hazards.landslide",
     "hazards.fire_history",
