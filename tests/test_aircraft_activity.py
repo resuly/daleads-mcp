@@ -222,13 +222,153 @@ def test_200_with_a_non_json_body_is_unavailable(monkeypatch):
     _assert_no_counts(result)
 
 
-def test_transport_timeout_surfaces_like_every_other_tool(monkeypatch):
+@pytest.mark.parametrize("failure", [
+    httpx.ReadTimeout, httpx.ConnectTimeout, httpx.ConnectError,
+    httpx.RemoteProtocolError,
+])
+def test_client_timeout_and_connection_failure_are_retryable_unavailable(
+        monkeypatch, failure):
+    def fail(request):
+        raise failure("boom", request=request)
+
+    _install(monkeypatch, fail)
+    result = _call(MELBOURNE)
+    assert result["status"] == "unavailable"
+    assert result["retryable"] is True
+    assert "http_status" not in result
+    _assert_no_counts(result)
+    assert "not a zero count" in result["summary"]
+
+
+def test_other_tools_still_raise_on_client_timeout(monkeypatch):
     def timeout(request):
         raise httpx.ReadTimeout("timed out", request=request)
 
     _install(monkeypatch, timeout)
     with pytest.raises(httpx.TimeoutException):
-        mcp_server.aircraft_activity(*MELBOURNE)
+        mcp_server.noise_screening(address="163 Grattan St Carlton VIC")
+
+
+def _ok_body() -> dict:
+    return json.loads(_fixture("lookup_ok_melbourne.json"))
+
+
+def _serve_json(monkeypatch, body: dict):
+    _serve(monkeypatch, json.dumps(body).encode())
+
+
+@pytest.mark.parametrize("metric", [
+    "passes_per_day", "night_per_night", "jet_per_day", "light_per_day",
+    "heli_per_day",
+])
+@pytest.mark.parametrize("bad", ["missing", -1.0, None, "12", True,
+                                 float("nan")])
+def test_ok_with_a_missing_or_invalid_count_is_unavailable(
+        monkeypatch, metric, bad):
+    body = _ok_body()
+    if bad == "missing":
+        del body["metrics"][metric]
+    else:
+        body["metrics"][metric] = bad
+    # json.dumps writes NaN as a bare token, which httpx's json() accepts.
+    _serve_json(monkeypatch, body)
+    result = _call(MELBOURNE)
+    assert result["status"] == "unavailable"
+    assert result["retryable"] is True
+    assert result["error"] == "response is missing or has an invalid count"
+    _assert_no_counts(result)
+
+
+@pytest.mark.parametrize("bad", ["missing", -0.5, None])
+def test_large_aircraft_only_with_a_bad_jet_count_is_unavailable(
+        monkeypatch, bad):
+    body = json.loads(_fixture("lookup_large_aircraft_only_brisbane.json"))
+    if bad == "missing":
+        del body["metrics"]["jet_per_day"]
+    else:
+        body["metrics"]["jet_per_day"] = bad
+    _serve_json(monkeypatch, body)
+    result = _call(BRISBANE)
+    assert result["status"] == "unavailable"
+    _assert_no_counts(result)
+
+
+@pytest.mark.parametrize("hourly", [
+    [0.1] * 23, [0.1] * 25, [0.1] * 23 + [-0.1], [0.1] * 23 + ["x"], "0.1",
+])
+def test_ok_with_a_malformed_hourly_profile_is_unavailable(
+        monkeypatch, hourly):
+    body = _ok_body()
+    body["hourly"] = hourly
+    _serve_json(monkeypatch, body)
+    result = _call(MELBOURNE)
+    assert result["status"] == "unavailable"
+    assert result["error"] == "response has an invalid hourly profile"
+    _assert_no_counts(result)
+
+
+def test_ok_without_an_hourly_profile_keeps_counts(monkeypatch):
+    body = _ok_body()
+    body["hourly"] = None
+    _serve_json(monkeypatch, body)
+    result = _call(MELBOURNE)
+    assert result["status"] == "ok"
+    assert result["hourly_flights_per_day"] is None
+    assert result["flights_per_day"] == 18.83
+
+
+def test_landing_sites_are_sorted_by_distance_and_capped_at_ten(monkeypatch):
+    body = _ok_body()
+    distances = [4.9, 0.3, 2.2, 3.1, 0.9, 4.1, 1.5, 2.8, 0.1, 3.7, 1.1, 4.4,
+                 0.6]
+    body["helipads"] = [
+        {"name": f"Site {d}", "kind": "other", "lat": -37.8, "lon": 144.9,
+         "arrivals": 1, "departures": 2, "night_movements": 0,
+         "distance_km": d}
+        for d in distances
+    ] + [
+        {"name": "Unidentified landing site", "kind": "other", "lat": -37.8,
+         "lon": 144.9, "arrivals": 9, "departures": 9, "distance_km": 0.05},
+        {"name": "No distance", "kind": "other", "lat": -37.8, "lon": 144.9},
+        {"name": "Bad lat", "kind": "other", "lat": "x", "lon": 144.9,
+         "distance_km": 0.01},
+    ]
+    _serve_json(monkeypatch, body)
+    sites = _call(MELBOURNE)["landing_sites"]
+    assert [site["distance_km"] for site in sites] == sorted(distances)[:10]
+    assert len(sites) == 10
+    assert sites[0]["movements"] == 3
+
+
+def test_ok_summary_warns_about_undercounting_and_credits_site_names(
+        monkeypatch):
+    _serve(monkeypatch, _fixture("lookup_ok_melbourne.json"))
+    result = _call(MELBOURNE)
+    summary = result["summary"]
+    assert ("Receivers miss some low flights, so counts can be lower than "
+            "real traffic; see coverage_note.") in summary
+    assert result["landing_site_name_attribution"] in summary
+
+
+def test_ok_summary_without_sites_omits_the_site_credit(monkeypatch):
+    body = _ok_body()
+    body["helipads"] = []
+    _serve_json(monkeypatch, body)
+    result = _call(MELBOURNE)
+    assert result["landing_sites"] == []
+    assert "OurAirports" not in result["summary"]
+    assert "landing_site_name_attribution" not in result
+    assert "Receivers miss some low flights" in result["summary"]
+
+
+def test_definition_carries_the_provider_counting_rule(monkeypatch):
+    _serve(monkeypatch, _fixture("lookup_insufficient_cairns.json"))
+    definition = _call(CAIRNS)["definition"]
+    assert definition["counting"] == (
+        "An aircraft counts once per 10 minutes when it passes within "
+        "radius_m of the point sideways and at or below ceiling_ft_agl above "
+        "the ground.")
+    assert definition["dedupe_minutes"] == 10
 
 
 @pytest.mark.parametrize("lat,lng", [
@@ -278,6 +418,13 @@ def test_description_states_the_boundaries_an_agent_must_keep():
         "``not_covered``", "``unavailable``",
         "never means zero",
         "1 km", "3,000 ft", "12-month",
+        "at most once per 10 minutes",
+        "not a number of scheduled flights",
+        "``definition.counting``",
+        "client timeout or connection failure",
+        "outside Australia's bounding box",
+        "inside the box but outside the covered city regions returns "
+        "``not_covered``",
     ):
         assert phrase in text, phrase
     registered = mcp_server.mcp._tool_manager._tools["aircraft_activity"]

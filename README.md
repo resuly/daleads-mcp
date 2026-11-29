@@ -196,8 +196,8 @@ register facts may return as Property Core context; they do not grant
 `scores.contamination` or publish the standalone Contamination product. Solar,
 Neighbourhood Heat, Landscape Openness and the Walkability Pilot are excluded.
 The top-level `aircraft_activity` block is not requested either; use the
-keyless `aircraft_activity` tool for observed overflight counts. The Full key carries separate `property_core` and `suburb_intelligence`
-capabilities, which do not add fields to this response. Provider-side source
+keyless `aircraft_activity` tool for observed overflight counts. The Full key
+carries separate `property_core` and `suburb_intelligence` capabilities, which do not add fields to this response. Provider-side source
 and rights gates still apply to every returned field.
 
 **`property_core`** — Closed score-free property context. Parameters: `address`
@@ -241,7 +241,9 @@ the generic sample's other fields are not part of the Noise entitlement.
 
 **`aircraft_activity`** — Observed low aircraft overflights at one point.
 **No API key required.** Parameters: `lat`, `lng` (WGS84; coordinates outside
-Australia, lat -44 to -9 and lng 112 to 154, are rejected before any request).
+Australia's bounding box, lat -44 to -9 and lng 112 to 154, are rejected before
+any request; a point inside the box but outside the covered cities returns
+`not_covered`).
 Calls the keyless `GET /api/aircraft-activity/lookup` and returns the number of
 aircraft observed passing within 1 km sideways and at or below 3,000 ft above
 the ground over a fixed 12-month period: flights per day and per night
@@ -250,11 +252,15 @@ the quarterly range, named helicopter landing sites within 5 km, the city's
 receiver-coverage note, a short `summary` and a `map_url`
 (`https://daleads.com.au/map?aircraft&at=<lat>,<lng>`). These are observed
 counts, not a noise level and not an ANEF value; they do not replace
-`scores.aircraft_noise`. Read `status` first: `ok` gives every count,
-`large_aircraft_only` gives jets only (light aircraft and helicopters are
-undercounted there), `insufficient` and `not_covered` give no number, and
-`unavailable` (timeout, 429 or 5xx, `retryable: true`) or `error` (4xx) means
-the lookup did not answer. A null count is withheld, never zero. Display
+`scores.aircraft_noise`. One aircraft counts at most once per 10 minutes, so a
+circling aircraft can count more than once and "flights per day" is not a
+count of scheduled flights; `definition.counting` carries the provider's
+wording. Receivers miss some low flights, so counts can be lower than the real
+traffic. Read `status` first: `ok` gives every count, `large_aircraft_only`
+gives jets only (light aircraft and helicopters are undercounted there),
+`insufficient` and `not_covered` give no number, and `unavailable` (client
+timeout or connection failure, 429 or 5xx, all with `retryable: true`) or
+`error` (4xx) means the lookup did not answer. A null count is withheld, never zero. Display
 "Flight tracks: adsb.lol (ODbL 1.0)" wherever the numbers appear. The counts
 are derived from adsb.lol data under the Open Database License 1.0. Keys whose
 licence reaches it receive the same data as the top-level `aircraft_activity`

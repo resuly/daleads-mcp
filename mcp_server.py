@@ -784,6 +784,14 @@ _AIRCRAFT_NOTE = (
     "Leads from public ADS-B flight tracks over the period stated. It is not "
     "a noise level, not an ANEF value and does not replace the official "
     "contour answer in scores.aircraft_noise.")
+# Verbatim from da_leads web/property_aircraft_activity.py COUNTING, the
+# definition the paid aircraft_activity block carries.
+_AIRCRAFT_COUNTING = (
+    "An aircraft counts once per 10 minutes when it passes within radius_m "
+    "of the point sideways and at or below ceiling_ft_agl above the ground.")
+_AIRCRAFT_UNDERCOUNT_NOTE = (
+    "Receivers miss some low flights, so counts can be lower than real "
+    "traffic; see coverage_note.")
 _AIRCRAFT_MESSAGES = {
     "ok": None,
     "large_aircraft_only": (
@@ -854,6 +862,7 @@ def _aa_definition(city: dict | None) -> dict:
         "ceiling_ft_agl": _aa_int(city.get("ceiling_ft_agl")) or 3000,
         "night_hours_local": "22:00-06:00",
         "dedupe_minutes": 10,
+        "counting": _AIRCRAFT_COUNTING,
     }
 
 
@@ -1013,7 +1022,13 @@ def _aa_shape(body, lat: float, lng: float) -> dict:
             "helicopter": _aa_num(metrics.get("heli_per_day")),
         }
         if any(value is None for value in counts.values()):
-            return _aa_unavailable(lat, lng, "response is missing a count")
+            return _aa_unavailable(
+                lat, lng, "response is missing or has an invalid count")
+        raw_hourly = body.get("hourly")
+        hourly = _aa_hourly(raw_hourly)
+        if raw_hourly is not None and hourly is None:
+            return _aa_unavailable(
+                lat, lng, "response has an invalid hourly profile")
         sites = _aa_landing_sites(body.get("helipads"))
         block.update({
             "flights_per_day": counts["all"],
@@ -1022,7 +1037,7 @@ def _aa_shape(body, lat: float, lng: float) -> dict:
                                 "helicopter": counts["helicopter"]},
             "quarterly_flights_per_day": _aa_quarters(
                 quarters, "passes_per_day", "all"),
-            "hourly_flights_per_day": _aa_hourly(body.get("hourly")),
+            "hourly_flights_per_day": hourly,
             "undercounted": [],
             "landing_sites": sites,
             "landing_site_radius_km": _aa_num(body.get("helipad_radius_km")),
@@ -1072,7 +1087,9 @@ def _aa_summary(block: dict) -> str:
                 site = sites[0]
                 text += (f" Nearest named landing site: {site['name']} "
                          f"({site['distance_km']:g} km, {site['movements']} "
-                         f"movements in the period).")
+                         f"movements in the period). "
+                         f"{_AIRCRAFT_SITE_NAME_ATTRIBUTION}.")
+            text += " " + _AIRCRAFT_UNDERCOUNT_NOTE
         else:
             text = (f"jets {types['jet']:g} per day. Light aircraft and "
                     f"helicopters are undercounted here and not given; that "
@@ -1114,6 +1131,12 @@ def aircraft_activity(lat: float, lng: float) -> str:
     flights, so counts can be lower than the real traffic, most of all for
     light aircraft and helicopters.
 
+    Counting: one aircraft counts at most once per 10 minutes while it is
+    inside the 1 km / 3,000 ft window, so a circling or hovering aircraft can
+    count more than once. "Flights per day" is therefore observed passes, not
+    a number of scheduled flights; ``definition.counting`` carries the
+    provider's wording.
+
     Read ``status`` before any number:
     - ``ok``: every count is given.
     - ``large_aircraft_only``: only jet counts are given; light aircraft and
@@ -1121,14 +1144,16 @@ def aircraft_activity(lat: float, lng: float) -> str:
     - ``insufficient``: receiver coverage in this city is too poor to count
       low flights, so no number is given.
     - ``not_covered``: the point is outside the covered city regions.
-    - ``unavailable``: the data could not be retrieved (timeout, 429 or 5xx
-      upstream); ``retryable`` is true.
+    - ``unavailable``: the data could not be retrieved (client timeout or
+      connection failure, 429 or 5xx); ``retryable`` is true.
     - ``error``: the API refused the request (``http_status`` 4xx).
     A null count is withheld honestly; it never means zero aircraft.
 
     Show the credit "Flight tracks: adsb.lol (ODbL 1.0)" wherever these
     numbers appear (and ``landing_site_name_attribution`` when landing sites
-    are shown). Coordinates outside Australia are rejected before any request.
+    are shown). Coordinates outside Australia's bounding box are rejected
+    before any request; a point inside the box but outside the covered city
+    regions returns ``not_covered``.
 
     Args:
         lat: Latitude in WGS84 decimal degrees (Australia: -44 to -9)
@@ -1149,9 +1174,15 @@ def aircraft_activity(lat: float, lng: float) -> str:
     try:
         body = _api_get(_AIRCRAFT_LOOKUP_PATH,
                         {"lat": f"{lat:.5f}", "lng": f"{lng:.5f}"})
+        block = _aa_shape(body, lat, lng)
+    except httpx.TimeoutException:
+        # Only this tool turns transport failures into a structured answer:
+        # an exception would leave the model free to read silence as zero.
+        block = _aa_unavailable(lat, lng, "request timed out")
+    except httpx.TransportError:
+        block = _aa_unavailable(lat, lng, "could not connect to the API")
     except ValueError:
-        body = None  # 200 with a body that is not JSON
-    block = _aa_shape(body, lat, lng)
+        block = _aa_unavailable(lat, lng, "unreadable response")  # non-JSON 200
     block["summary"] = _aa_summary(block)
     return json.dumps(block, indent=2, ensure_ascii=False)
 
