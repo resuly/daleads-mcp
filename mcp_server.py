@@ -13,6 +13,7 @@ Usage:
 """
 
 import json
+import math
 import os
 import re
 from urllib.parse import quote
@@ -45,7 +46,9 @@ mcp = FastMCP(
         "amenity contract. No API key yet? property_sample, "
         "property_core_sample, suburb_signals_sample, "
         "sa2_population_forecast_sample, property_walkability_sample, "
-        "property_flood_sample and property_bushfire_sample work keylessly. "
+        "property_flood_sample and property_bushfire_sample work keylessly, "
+        "as does aircraft_activity for observed low overflight counts at a "
+        "point (not a noise level or ANEF). "
         "Use neighbourhood_context for Neighbourhood Heat plus Landscape "
         "Openness, and solar_resource for regional open-horizon solar context. "
         "property_context_sample demonstrates the coordinated heat, landscape "
@@ -497,7 +500,10 @@ def property_intelligence(
         components: Optional comma-separated subset to return, e.g.
             "scores.noise,hazards,das". Blocks: das, poi, planning, hazards,
             environment, transport, utilities, administrative, public_housing,
-            scores.
+            scores, aircraft_activity. aircraft_activity (observed low
+            overflights, not a noise level or ANEF; credit "Flight tracks:
+            adsb.lol (ODbL 1.0)") rides with another component and is
+            returned unchanged when the key's licence reaches it.
     """
     address = address.strip() if isinstance(address, str) else address
     if (lat is None) != (lng is None):
@@ -538,6 +544,11 @@ def full_property_intelligence(
     separately carries Property Core and Suburb Intelligence capabilities;
     those do not expand this response. The provider still applies field-level
     rights and source gates.
+
+    The top-level ``aircraft_activity`` block (observed low overflights) is
+    not in this closed request, so this tool does not return it; nothing in
+    the response is dropped by the client. Use the keyless aircraft_activity
+    tool for those counts, next to ``scores.aircraft_noise`` here.
 
     ``property_sample`` is the available keyless schema preview. Because that
     generic provider sample can display Preview fields outside this public Full
@@ -753,6 +764,396 @@ def noise_screening(
         params["lat"] = lat
         params["lng"] = lng
     return json.dumps(_api_get("/v1/property", params), indent=2)
+
+
+# Observed low overflights (keyless). The provider route is
+# GET /api/aircraft-activity/lookup, a pass-through to the aircraft activity
+# service; the fields kept below are the same stable subset the paid Property
+# API delivers as its top-level ``aircraft_activity`` block.
+_AIRCRAFT_LOOKUP_PATH = "/aircraft-activity/lookup"
+_AIRCRAFT_MAP_URL = "https://daleads.com.au/map?aircraft&at={lat:.5f},{lng:.5f}"
+_AIRCRAFT_SOURCE = "adsb.lol"
+_AIRCRAFT_SOURCE_URL = "https://adsb.lol"
+_AIRCRAFT_LICENCE = "ODbL-1.0"
+_AIRCRAFT_LICENCE_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
+_AIRCRAFT_ATTRIBUTION = "Flight tracks: adsb.lol (ODbL 1.0)"
+_AIRCRAFT_SITE_NAME_ATTRIBUTION = (
+    "Landing site names: OurAirports; © OpenStreetMap contributors (ODbL 1.0)")
+_AIRCRAFT_NOTE = (
+    "Observed counts of aircraft passing low over this point, counted by DA "
+    "Leads from public ADS-B flight tracks over the period stated. It is not "
+    "a noise level, not an ANEF value and does not replace the official "
+    "contour answer in scores.aircraft_noise.")
+_AIRCRAFT_MESSAGES = {
+    "ok": None,
+    "large_aircraft_only": (
+        "Receivers here only see larger aircraft reliably: jet counts are "
+        "given, light aircraft and helicopters are undercounted and are left "
+        "out."),
+    "insufficient": (
+        "Receiver coverage here is not good enough to count low aircraft "
+        "overflights, so no numbers are given."),
+    "not_covered": (
+        "This location is outside the city regions covered by the overflight "
+        "data, so no numbers are given."),
+    "unavailable": (
+        "The overflight data could not be retrieved for this request; retry "
+        "later."),
+}
+# Mainland Australia and Tasmania, generously padded. Points inside the box
+# but outside a covered city still come back as not_covered from the API.
+_AU_LAT = (-44.0, -9.0)
+_AU_LNG = (112.0, 154.0)
+_AIRCRAFT_MAX_SITES = 10
+_AIRCRAFT_UNNAMED_SITE = "Unidentified landing site"
+
+
+def _aa_num(value, nd: int = 2):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if not math.isfinite(value) or value < 0:
+        return None
+    return round(value, nd)
+
+
+def _aa_int(value):
+    number = _aa_num(value, 6)
+    return None if number is None else int(round(number))
+
+
+def _aa_coordinate(value) -> bool:
+    return (not isinstance(value, bool) and isinstance(value, (int, float))
+            and math.isfinite(value))
+
+
+def _aa_text(value, limit: int = 600):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip()[:limit]
+
+
+def _aa_period(city: dict):
+    start, end = city.get("date_start"), city.get("date_end")
+    pattern = r"\d{4}-\d{2}-\d{2}"
+    if not (isinstance(start, str) and re.fullmatch(pattern, start)
+            and isinstance(end, str) and re.fullmatch(pattern, end)):
+        return None
+    return {
+        "date_start": start,
+        "date_end": end,
+        "valid_days": _aa_int(city.get("n_days")),
+        "missing_days": _aa_int(city.get("missing_days_count")),
+    }
+
+
+def _aa_definition(city: dict | None) -> dict:
+    city = city if isinstance(city, dict) else {}
+    return {
+        "radius_m": _aa_int(city.get("radius_m")) or 1000,
+        "ceiling_ft_agl": _aa_int(city.get("ceiling_ft_agl")) or 3000,
+        "night_hours_local": "22:00-06:00",
+        "dedupe_minutes": 10,
+    }
+
+
+def _aa_quarters(quarters, key: str, basis: str):
+    row = quarters.get(key) if isinstance(quarters, dict) else None
+    if not isinstance(row, dict):
+        return None
+    low, high = _aa_num(row.get("min")), _aa_num(row.get("max"))
+    count = _aa_int(row.get("n_quarters"))
+    if low is None or high is None or not count:
+        return None
+    return {"basis": basis, "min": low, "max": high, "quarters": count}
+
+
+def _aa_hourly(values):
+    if not isinstance(values, list) or len(values) != 24:
+        return None
+    out = [_aa_num(value) for value in values]
+    return None if any(value is None for value in out) else out
+
+
+def _aa_landing_sites(rows) -> list[dict]:
+    """Named landing sites only, nearest first; unnamed clusters are left out."""
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name = _aa_text(row.get("name"), 200)
+        if not name or name == _AIRCRAFT_UNNAMED_SITE:
+            continue
+        lat, lng = row.get("lat"), row.get("lon", row.get("lng"))
+        distance = _aa_num(row.get("distance_km"))
+        if (not _aa_coordinate(lat) or not _aa_coordinate(lng)
+                or distance is None):
+            continue
+        arrivals = _aa_int(row.get("arrivals")) or 0
+        departures = _aa_int(row.get("departures")) or 0
+        kind = _aa_text(row.get("kind"), 40)
+        out.append({
+            "name": name,
+            "kind": kind,
+            "is_hospital": kind == "hospital",
+            "lat": round(float(lat), 5),
+            "lng": round(float(lng), 5),
+            "distance_km": distance,
+            "movements": arrivals + departures,
+            "arrivals": arrivals,
+            "departures": departures,
+            "night_movements": _aa_int(row.get("night_movements")) or 0,
+        })
+    out.sort(key=lambda site: site["distance_km"])
+    return out[:_AIRCRAFT_MAX_SITES]
+
+
+def _aa_block(status: str, lat: float, lng: float) -> dict:
+    """Same keys in every state; numbers stay null when none are given."""
+    return {
+        "status": status,
+        "summary": None,
+        "message": _AIRCRAFT_MESSAGES.get(status),
+        "retryable": status == "unavailable",
+        "query": {"lat": round(lat, 5), "lng": round(lng, 5)},
+        "map_url": _AIRCRAFT_MAP_URL.format(lat=lat, lng=lng),
+        "city": None,
+        "period": None,
+        "definition": _aa_definition(None),
+        "flights_per_day": None,
+        "flights_per_night": None,
+        "by_type_per_day": {"jet": None, "light": None, "helicopter": None},
+        "quarterly_flights_per_day": None,
+        "hourly_flights_per_day": None,
+        "undercounted": None,
+        "coverage_note": None,
+        "landing_sites": None,
+        "landing_site_radius_km": None,
+        "note": _AIRCRAFT_NOTE,
+        "source": _AIRCRAFT_SOURCE,
+        "source_url": _AIRCRAFT_SOURCE_URL,
+        "licence": _AIRCRAFT_LICENCE,
+        "licence_url": _AIRCRAFT_LICENCE_URL,
+        "attribution": _AIRCRAFT_ATTRIBUTION,
+    }
+
+
+def _aa_unavailable(lat: float, lng: float, reason: str,
+                    http_status: int | None = None,
+                    retryable: bool = True) -> dict:
+    block = _aa_block("unavailable", lat, lng)
+    block["retryable"] = retryable
+    block["error"] = reason
+    if http_status is not None:
+        block["http_status"] = http_status
+    return block
+
+
+def _aa_shape(body, lat: float, lng: float) -> dict:
+    """Shape one lookup answer. The API's own coverage label decides what is
+    given: ``ok`` every count, ``large_aircraft_only`` jets only,
+    ``insufficient`` and ``not_covered`` no number. An ``ok`` or
+    ``large_aircraft_only`` answer missing a count it must carry becomes
+    ``unavailable``: silently dropping a number would read as a smaller one."""
+    if not isinstance(body, dict):
+        return _aa_unavailable(lat, lng, "unreadable response")
+    http_status = body.get("http_status")
+    if isinstance(http_status, int):
+        error = _aa_text(body.get("error"), 200) or f"HTTP {http_status}"
+        if http_status == 429:
+            return _aa_unavailable(lat, lng, "rate limited: " + error,
+                                   http_status)
+        if http_status >= 500:
+            return _aa_unavailable(lat, lng, error, http_status)
+        block = _aa_unavailable(lat, lng, error, http_status, retryable=False)
+        block["status"] = "error"
+        block["message"] = "The API refused this request: " + error
+        return block
+
+    status = body.get("status")
+    if status == "not_covered":
+        block = _aa_block("not_covered", lat, lng)
+        cities = body.get("cities")
+        block["covered_cities"] = sorted(
+            {c.get("key") for c in cities if isinstance(c, dict)
+             and isinstance(c.get("key"), str)}) if isinstance(
+                 cities, list) else None
+        return block
+    if status not in ("ok", "large_aircraft_only", "insufficient"):
+        return _aa_unavailable(lat, lng, "unexpected status")
+    city = body.get("city")
+    if not isinstance(city, dict):
+        return _aa_unavailable(lat, lng, "response has no city")
+    city_key = city.get("city") or city.get("key")
+    period = _aa_period(city)
+    if not (isinstance(city_key, str)
+            and re.fullmatch(r"[a-z][a-z0-9_]{1,40}", city_key)) or not period:
+        return _aa_unavailable(lat, lng, "response has no city period")
+
+    block = _aa_block(status, lat, lng)
+    block.update({
+        "city": city_key,
+        "period": period,
+        "definition": _aa_definition(city),
+        "coverage_note": _aa_text(city.get("coverage_note")),
+    })
+    if status == "insufficient":
+        return block
+
+    metrics = body.get("metrics")
+    if not isinstance(metrics, dict):
+        return _aa_unavailable(lat, lng, "response has no counts")
+    quarters = body.get("quarters")
+    if status == "ok":
+        counts = {
+            "all": _aa_num(metrics.get("passes_per_day")),
+            "night": _aa_num(metrics.get("night_per_night")),
+            "jet": _aa_num(metrics.get("jet_per_day")),
+            "light": _aa_num(metrics.get("light_per_day")),
+            "helicopter": _aa_num(metrics.get("heli_per_day")),
+        }
+        if any(value is None for value in counts.values()):
+            return _aa_unavailable(lat, lng, "response is missing a count")
+        sites = _aa_landing_sites(body.get("helipads"))
+        block.update({
+            "flights_per_day": counts["all"],
+            "flights_per_night": counts["night"],
+            "by_type_per_day": {"jet": counts["jet"], "light": counts["light"],
+                                "helicopter": counts["helicopter"]},
+            "quarterly_flights_per_day": _aa_quarters(
+                quarters, "passes_per_day", "all"),
+            "hourly_flights_per_day": _aa_hourly(body.get("hourly")),
+            "undercounted": [],
+            "landing_sites": sites,
+            "landing_site_radius_km": _aa_num(body.get("helipad_radius_km")),
+        })
+        if sites:
+            block["landing_site_name_attribution"] = \
+                _AIRCRAFT_SITE_NAME_ATTRIBUTION
+        return block
+
+    jet = _aa_num(metrics.get("jet_per_day"))
+    if jet is None:
+        return _aa_unavailable(lat, lng, "response is missing the jet count")
+    block.update({
+        "by_type_per_day": {"jet": jet, "light": None, "helicopter": None},
+        "quarterly_flights_per_day": _aa_quarters(
+            quarters, "jet_per_day", "jet"),
+        "undercounted": ["light", "helicopter"],
+    })
+    return block
+
+
+def _aa_summary(block: dict) -> str:
+    """A short plain-English reading of the block for the model."""
+    status = block["status"]
+    where = f"{block['query']['lat']:.5f},{block['query']['lng']:.5f}"
+    tail = (f" Observed counts, not a noise level or ANEF. "
+            f"{_AIRCRAFT_ATTRIBUTION}. Map: {block['map_url']}")
+    if status in ("ok", "large_aircraft_only"):
+        period = block["period"]
+        definition = block["definition"]
+        head = (f"Aircraft observed passing within {definition['radius_m']} m "
+                f"of {where} at or below {definition['ceiling_ft_agl']} ft "
+                f"above ground ({block['city']}, {period['date_start']} to "
+                f"{period['date_end']}): ")
+        types = block["by_type_per_day"]
+        quarters = block["quarterly_flights_per_day"]
+        if status == "ok":
+            text = (f"{block['flights_per_day']:g} per day and "
+                    f"{block['flights_per_night']:g} per night (22:00-06:00); "
+                    f"jets {types['jet']:g}, light aircraft {types['light']:g}, "
+                    f"helicopters {types['helicopter']:g} per day.")
+            if quarters:
+                text += (f" Quarterly range {quarters['min']:g}-"
+                         f"{quarters['max']:g} per day.")
+            sites = block["landing_sites"]
+            if sites:
+                site = sites[0]
+                text += (f" Nearest named landing site: {site['name']} "
+                         f"({site['distance_km']:g} km, {site['movements']} "
+                         f"movements in the period).")
+        else:
+            text = (f"jets {types['jet']:g} per day. Light aircraft and "
+                    f"helicopters are undercounted here and not given; that "
+                    f"is not zero.")
+            if quarters:
+                text += (f" Quarterly jet range {quarters['min']:g}-"
+                         f"{quarters['max']:g} per day.")
+        return head + text + tail
+    if status == "insufficient":
+        return (f"Receiver coverage in {block['city']} is not good enough to "
+                f"count low overflights at {where}, so no numbers are given. "
+                f"A withheld count is not a zero count." + tail)
+    if status == "not_covered":
+        return (f"{where} is outside the city regions covered by the "
+                f"overflight data, so no numbers are given. A withheld count "
+                f"is not a zero count." + tail)
+    if status == "error":
+        return f"The API refused the lookup for {where}: {block['error']}."
+    return (f"Overflight data could not be retrieved for {where} "
+            f"({block.get('error')}); retry later. This is not a zero count.")
+
+
+@mcp.tool()
+def aircraft_activity(lat: float, lng: float) -> str:
+    """Observed low aircraft overflights at one Australian point, no API key required.
+
+    Counts aircraft observed passing within 1 km sideways of the point and at
+    or below 3,000 ft above the ground over a fixed 12-month period, from
+    public ADS-B flight tracks (adsb.lol). Returns flights per day and per
+    night (22:00-06:00 local), jets / light aircraft / helicopters per day,
+    24 hourly averages, the quarterly range, named helicopter landing sites
+    within 5 km, the period, the city's receiver-coverage note, a short
+    ``summary`` and a ``map_url`` that opens the point on the DA Leads map
+    (https://daleads.com.au/map?aircraft&at=<lat>,<lng>).
+
+    These are observed overflight counts. They are NOT a noise level, NOT an
+    ANEF value and do not replace the official contour answer in
+    ``scores.aircraft_noise`` (noise_screening). Receivers miss some low
+    flights, so counts can be lower than the real traffic, most of all for
+    light aircraft and helicopters.
+
+    Read ``status`` before any number:
+    - ``ok``: every count is given.
+    - ``large_aircraft_only``: only jet counts are given; light aircraft and
+      helicopters are undercounted there and left null (``undercounted``).
+    - ``insufficient``: receiver coverage in this city is too poor to count
+      low flights, so no number is given.
+    - ``not_covered``: the point is outside the covered city regions.
+    - ``unavailable``: the data could not be retrieved (timeout, 429 or 5xx
+      upstream); ``retryable`` is true.
+    - ``error``: the API refused the request (``http_status`` 4xx).
+    A null count is withheld honestly; it never means zero aircraft.
+
+    Show the credit "Flight tracks: adsb.lol (ODbL 1.0)" wherever these
+    numbers appear (and ``landing_site_name_attribution`` when landing sites
+    are shown). Coordinates outside Australia are rejected before any request.
+
+    Args:
+        lat: Latitude in WGS84 decimal degrees (Australia: -44 to -9)
+        lng: Longitude in WGS84 decimal degrees (Australia: 112 to 154)
+    """
+    for name, value in (("lat", lat), ("lng", lng)):
+        if not _aa_coordinate(value):
+            return json.dumps({"error": f"{name} must be a finite number"})
+    if not (_AU_LAT[0] <= lat <= _AU_LAT[1]
+            and _AU_LNG[0] <= lng <= _AU_LNG[1]):
+        return json.dumps({
+            "error": (
+                "lat/lng is outside Australia: lat must be between -44 and -9 "
+                "and lng between 112 and 154 (WGS84 decimal degrees; check "
+                "that lat and lng are not swapped)"),
+        })
+    lat, lng = float(lat), float(lng)
+    try:
+        body = _api_get(_AIRCRAFT_LOOKUP_PATH,
+                        {"lat": f"{lat:.5f}", "lng": f"{lng:.5f}"})
+    except ValueError:
+        body = None  # 200 with a body that is not JSON
+    block = _aa_shape(body, lat, lng)
+    block["summary"] = _aa_summary(block)
+    return json.dumps(block, indent=2, ensure_ascii=False)
 
 
 @mcp.tool()

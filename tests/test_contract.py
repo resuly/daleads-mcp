@@ -56,7 +56,7 @@ def test_release_versions_are_one_contract():
     version_match = re.search(r'^version = "([^"]+)"$', project_text, re.MULTILINE)
     assert version_match, "pyproject.toml has no single-line project version"
     project_version = version_match.group(1)
-    assert project_version == "0.4.1"
+    assert project_version == "0.5.0"
     registry = json.loads((root / "server.json").read_text(encoding="utf-8"))
     assert registry["version"] == project_version
     assert {package["version"] for package in registry["packages"]} == {
@@ -128,8 +128,8 @@ def test_readme_tool_count_and_new_skills_are_complete():
         "property_intelligence", "full_property_intelligence",
         "property_core", "find_suburbs",
         "find_sa2_regions", "suburb_signals", "sa2_population_forecast",
-        "walkability_screening", "noise_screening", "flood_screening",
-        "bushfire_screening",
+        "walkability_screening", "noise_screening", "aircraft_activity",
+        "flood_screening", "bushfire_screening",
         "neighbourhood_context", "solar_resource", "property_sample",
         "property_core_sample", "suburb_signals_sample",
         "sa2_population_forecast_sample", "property_walkability_sample",
@@ -138,7 +138,7 @@ def test_readme_tool_count_and_new_skills_are_complete():
     }
     assert set(FOCUSED_CONTRACT["tools"]) <= registered_tools
     assert set(FOCUSED_CONTRACT["keyless_samples"]) <= registered_tools
-    assert "It exposes 36 tools" in readme
+    assert "It exposes 37 tools" in readme
     for name in (
         "daleads-bushfire-screening",
         "daleads-flood-screening",

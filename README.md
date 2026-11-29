@@ -4,12 +4,13 @@
 
 DA Leads MCP lets Claude, Cursor and other MCP clients query Australian development applications and address-level property intelligence through the [DA Leads API](https://daleads.com.au/api/).
 
-It exposes 36 tools for DA search, canonical project search and monitoring, nearby
+It exposes 37 tools for DA search, canonical project search and monitoring, nearby
 applications/projects, council and category lookups, read-only SQL analysis,
 generic entitlement-filtered property intelligence, the closed public Full
 Property contract, focused Noise, Flood, Bushfire and Walkability screening,
-score-free Property Core, Suburb Signals, SA2 scenarios, Neighbourhood Context,
-Solar Resource, keyless samples and sandbox addresses.
+keyless observed aircraft overflights, score-free Property Core, Suburb Signals,
+SA2 scenarios, Neighbourhood Context, Solar Resource, keyless samples and
+sandbox addresses.
 
 ## Install
 
@@ -28,7 +29,8 @@ daleads-mcp
 
 ## Configuration
 
-Paid tools use a DA Leads API key. The property sample tools work without a key.
+Paid tools use a DA Leads API key. The property sample tools and
+`aircraft_activity` work without a key.
 
 ```json
 {
@@ -193,7 +195,8 @@ enter Full automatically. Explicit official, rights-gated contamination and
 register facts may return as Property Core context; they do not grant
 `scores.contamination` or publish the standalone Contamination product. Solar,
 Neighbourhood Heat, Landscape Openness and the Walkability Pilot are excluded.
-The Full key carries separate `property_core` and `suburb_intelligence`
+The top-level `aircraft_activity` block is not requested either; use the
+keyless `aircraft_activity` tool for observed overflight counts. The Full key carries separate `property_core` and `suburb_intelligence`
 capabilities, which do not add fields to this response. Provider-side source
 and rights gates still apply to every returned field.
 
@@ -235,6 +238,28 @@ estimates, facade sectors, confidence evidence and aircraft-overlay assessment.
 It is not a site measurement, LA90 result or acoustic compliance assessment.
 Use the Noise fields in `property_sample` as the current keyless shape preview;
 the generic sample's other fields are not part of the Noise entitlement.
+
+**`aircraft_activity`** — Observed low aircraft overflights at one point.
+**No API key required.** Parameters: `lat`, `lng` (WGS84; coordinates outside
+Australia, lat -44 to -9 and lng 112 to 154, are rejected before any request).
+Calls the keyless `GET /api/aircraft-activity/lookup` and returns the number of
+aircraft observed passing within 1 km sideways and at or below 3,000 ft above
+the ground over a fixed 12-month period: flights per day and per night
+(22:00-06:00), jets / light aircraft / helicopters per day, 24 hourly averages,
+the quarterly range, named helicopter landing sites within 5 km, the city's
+receiver-coverage note, a short `summary` and a `map_url`
+(`https://daleads.com.au/map?aircraft&at=<lat>,<lng>`). These are observed
+counts, not a noise level and not an ANEF value; they do not replace
+`scores.aircraft_noise`. Read `status` first: `ok` gives every count,
+`large_aircraft_only` gives jets only (light aircraft and helicopters are
+undercounted there), `insufficient` and `not_covered` give no number, and
+`unavailable` (timeout, 429 or 5xx, `retryable: true`) or `error` (4xx) means
+the lookup did not answer. A null count is withheld, never zero. Display
+"Flight tracks: adsb.lol (ODbL 1.0)" wherever the numbers appear. The counts
+are derived from adsb.lol data under the Open Database License 1.0. Keys whose
+licence reaches it receive the same data as the top-level `aircraft_activity`
+block of `property_intelligence`; the closed `full_property_intelligence`
+request does not include that block.
 
 **`flood_screening`** — Focused Flood Intelligence lookup. Parameters: `address`
 (recommended) or `lat` + `lng`. It requests exactly `scores.flood,hazards.flood`
