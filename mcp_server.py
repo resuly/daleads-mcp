@@ -75,6 +75,7 @@ _FULL_PROPERTY_COMPONENTS = (
     "hazards.landfill",
     "hazards.groundwater_restricted",
     "hazards.groundwater_vulnerability",
+    "hazards.acid_sulfate",
     "environment.contaminated_nearby",
     "environment.historical_business_nearby",
     "environment.landfill_nearby",
@@ -543,7 +544,8 @@ def full_property_intelligence(
     Landscape Openness and the Walkability Pilot are excluded. The plan
     separately carries Property Core and Suburb Intelligence capabilities;
     those do not expand this response. The provider still applies field-level
-    rights and source gates.
+    rights and source gates. For older Full schedules, mcp_omitted_components
+    names excluded checks. An omitted check says nothing about site risk.
 
     The top-level ``aircraft_activity`` block (observed low overflights) is
     not in this closed request, so this tool does not return it; nothing in
@@ -574,7 +576,21 @@ def full_property_intelligence(
     if lat is not None and lng is not None:
         params["lat"] = lat
         params["lng"] = lng
-    return json.dumps(_api_get("/v1/property", params), indent=2)
+    result = _api_get("/v1/property", params)
+    # The November schedules added flood history, then acid sulfate soils.
+    # Only retry an exact earlier schedule, rejected before lookup and metering.
+    denied = result.get("components")
+    if (result.get("http_status") == 403
+            and result.get("error") == "components_not_entitled"
+            and denied in (["hazards.acid_sulfate"],
+                           ["hazards.acid_sulfate", "hazards.flood_history"])):
+        legacy = ",".join(c for c in _FULL_PROPERTY_COMPONENTS if c not in denied)
+        result = _api_get("/v1/property", {**params, "components": legacy})
+        if "error" not in result and "http_status" not in result:
+            result = {**result, "mcp_omitted_components": denied,
+                      "mcp_coverage_note": "These checks are outside this key's "
+                      "source schedule. Their absence does not mean no hazard."}
+    return json.dumps(result, indent=2)
 
 
 @mcp.tool()

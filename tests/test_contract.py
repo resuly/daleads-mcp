@@ -300,6 +300,7 @@ def test_full_self_serve_contract_is_closed_and_excludes_preview_products():
         "hazards.landfill",
         "hazards.groundwater_restricted",
         "hazards.groundwater_vulnerability",
+        "hazards.acid_sulfate",
         "environment.contaminated_nearby",
         "environment.historical_business_nearby",
         "environment.landfill_nearby",
@@ -575,6 +576,35 @@ def test_full_property_intelligence_uses_exact_closed_component_set():
             "components": _focused_components("full_property_intelligence"),
         },
     )
+
+
+def test_full_legacy_schedule_preserves_the_previously_supported_request():
+    denied = {"http_status": 403, "error": "components_not_entitled",
+              "components": ["hazards.acid_sulfate"]}
+    for missing in (["hazards.acid_sulfate"],
+                    ["hazards.acid_sulfate", "hazards.flood_history"]):
+        rejection = {**denied, "components": missing}
+        with patch.object(mcp_server, "_api_get", side_effect=[rejection, {"meta": {}}]) as get:
+            result = json.loads(mcp_server.full_property_intelligence(lat=-37.8, lng=145))
+        assert result["meta"] == {}
+        assert result["mcp_omitted_components"] == missing
+        assert "does not mean no hazard" in result["mcp_coverage_note"]
+        first, second = get.call_args_list
+        assert first.args[0] == second.args[0] == "/v1/property"
+        components = first.args[1]["components"].split(",")
+        for name in missing:
+            components.remove(name)
+        assert second.args[1] == {"lat": -37.8, "lng": 145, "components": ",".join(components)}
+    with patch.object(mcp_server, "_api_get", side_effect=[denied, denied]) as get:
+        assert json.loads(mcp_server.full_property_intelligence(address="Carlton VIC")) == denied
+        assert get.call_count == 2
+    for other in ({"http_status": 429}, {"error": "denied"},
+                  {"components": ["hazards.flood", "hazards.acid_sulfate"]}):
+        refusal = {**denied, **other}
+        with patch.object(mcp_server, "_api_get", return_value=refusal) as get:
+            assert json.loads(mcp_server.full_property_intelligence(
+                lat=-37.8, lng=145)) == refusal
+            get.assert_called_once()
 
 
 def test_bushfire_screening_uses_closed_component_set():

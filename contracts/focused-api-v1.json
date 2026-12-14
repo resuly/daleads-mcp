@@ -96,6 +96,7 @@
         "hazards.landfill",
         "hazards.groundwater_restricted",
         "hazards.groundwater_vulnerability",
+        "hazards.acid_sulfate",
         "environment.contaminated_nearby",
         "environment.historical_business_nearby",
         "environment.landfill_nearby",
